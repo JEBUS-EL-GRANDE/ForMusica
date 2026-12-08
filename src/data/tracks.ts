@@ -1,6 +1,9 @@
 export type TrackId = 'musica1' | 'musica2' | 'musica3';
 export type WorldId = 'home' | TrackId;
 
+const base = import.meta.env.BASE_URL;
+export const asset = (path: string): string => `${base}${path.replace(/^\//, '')}`;
+
 /**
  * Control centralizado de intensidad de las luces neón de los videos y escenas 3D.
  * Puedes ajustar estos valores libremente a tu gusto:
@@ -57,7 +60,7 @@ export const WORLDS: Record<WorldId, WorldConfig> = {
     subtitle: 'PORTAL AUDIOVISUAL 3D // ELIGE UNA FRECUENCIA',
     genre: 'CYBERPUNK AUDIO STAGE',
     blenderSource: 'ruinas.png + Street Portal',
-    videoUrl: '/videos/musica1.mp4',
+    videoUrl: asset('/videos/musica1.mp4'),
     accentHex: '#00f0ff',
     secondaryHex: '#ff007f',
     fogHex: '#050711',
@@ -80,8 +83,8 @@ export const WORLDS: Record<WorldId, WorldConfig> = {
     subtitle: 'NEO-TOKYO RAIN // JAPAN HOUSE 3D',
     genre: 'DARK SYNTHWAVE · 1080P',
     blenderSource: 'japan+house.blend',
-    videoUrl: '/videos/musica1.mp4',
-    modelUrl: '/models/japan-house.glb',
+    videoUrl: asset('/videos/musica1.mp4'),
+    modelUrl: asset('/models/japan-house.glb'),
     accentHex: '#00f0ff',
     secondaryHex: '#7c3aed',
     fogHex: '#040914',
@@ -104,8 +107,8 @@ export const WORLDS: Record<WorldId, WorldConfig> = {
     subtitle: 'BIOLUMINESCENT GROVE // FOREST 3D',
     genre: 'INDIE ELECTRONIC · NIGHT WALK',
     blenderSource: 'Forest+landscape.blend',
-    videoUrl: '/videos/musica2.mp4',
-    modelUrl: '/models/forest-landscape.glb',
+    videoUrl: asset('/videos/musica2.mp4'),
+    modelUrl: asset('/models/forest-landscape.glb'),
     accentHex: '#38bdf8',
     secondaryHex: '#f97316',
     fogHex: '#040816',
@@ -128,8 +131,8 @@ export const WORLDS: Record<WorldId, WorldConfig> = {
     subtitle: 'NEON FLORA & VOLUMETRIC RUINS',
     genre: 'CYBER ANIME WAVE · RETROWAVE',
     blenderSource: 'flower_scattering.blend + ruinas.png',
-    videoUrl: '/videos/musica3.mp4',
-    modelUrl: '/models/flower-scattering.glb',
+    videoUrl: asset('/videos/musica3.mp4'),
+    modelUrl: asset('/models/flower-scattering.glb'),
     accentHex: '#ff1e8a',
     secondaryHex: '#a855f7',
     fogHex: '#0d0414',

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import gsap from 'gsap';
-import { WORLDS, type TrackId, type WorldConfig, type WorldId } from '../data/tracks';
+import { WORLDS, asset, type TrackId, type WorldConfig, type WorldId } from '../data/tracks';
 import { createPostPipeline } from './postprocess';
 import { MusicVideoEngine } from './audioEngine';
 import {
@@ -145,7 +145,7 @@ export function initCyberMusicExperience(): () => void {
   const gltfLoader = new GLTFLoader();
   const texLoader = new THREE.TextureLoader();
 
-  const ruinasTex = texLoader.load('/textures/ruinas.png');
+  const ruinasTex = texLoader.load(asset('/textures/ruinas.png'));
   ruinasTex.colorSpace = THREE.SRGBColorSpace;
 
   const sectors = new Map<WorldId, SectorRuntime>();
@@ -229,7 +229,7 @@ export function initCyberMusicExperience(): () => void {
   }> = [
     {
       worldId: 'musica1',
-      url: '/models/japan-house.glb',
+      url: asset('/models/japan-house.glb'),
       setup(raw, sector) {
         const model = prepareBlenderModel(raw, {
           targetWidth: 22,
@@ -244,7 +244,7 @@ export function initCyberMusicExperience(): () => void {
     },
     {
       worldId: 'musica2',
-      url: '/models/forest-landscape.glb',
+      url: asset('/models/forest-landscape.glb'),
       setup(raw, sector) {
         const model = prepareBlenderModel(raw, {
           targetWidth: 24,
@@ -258,7 +258,7 @@ export function initCyberMusicExperience(): () => void {
     },
     {
       worldId: 'musica3',
-      url: '/models/flower-scattering.glb',
+      url: asset('/models/flower-scattering.glb'),
       setup(raw, sector) {
         // Create mirrored glowing botanical clusters flanking the crimson stage
         const leftCluster = prepareBlenderModel(raw, {
