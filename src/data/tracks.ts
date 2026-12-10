@@ -10,19 +10,19 @@ export const asset = (path: string): string => `${base}${path.replace(/^\//, '')
  */
 export const NEON_INTENSITY = {
   /** Brillo base del marco neón alrededor de cada video (ej: 0.8 suave, 1.35 equilibrado, 2.2 intenso) */
-  frameBase: 1.35,
+  frameBase: 0.95,
   /** Pulso extra del marco neón al ritmo del bajo de la música */
-  frameAudioBoost: 0.85,
+  frameAudioBoost: 0.6,
   /** Intensidad del halo luminoso detrás de cada pantalla (0.0 a 1.0+) */
-  haloBase: 0.42,
+  haloBase: 0.29,
   /** Pulso extra del halo trasero con el audio */
-  haloAudioBoost: 0.38,
+  haloAudioBoost: 0.27,
   /** Fuerza de las luces reales (PointLight) que iluminan el suelo húmedo y el modelo 3D */
-  lightBase: 18,
+  lightBase: 12.6,
   /** Pulso extra de las luces reales con el bajo */
-  lightAudioBoost: 24,
+  lightAudioBoost: 16.8,
   /** Brillo neón de lámparas/flores/emisiones dentro de los modelos Blender 3D */
-  blenderEmissive: 1.25,
+  blenderEmissive: 0.88,
 };
 
 export interface WorldConfig {
@@ -65,7 +65,7 @@ export const WORLDS: Record<WorldId, WorldConfig> = {
     secondaryHex: '#ff007f',
     fogHex: '#050711',
     fogDensity: 0.026,
-    bloomStrength: 0.68,
+    bloomStrength: 0.48,
     sectorOrigin: [0, 0, 0],
     cameraOffset: [0, 2.35, 11.4],
     lookAtOffset: [0, 2.35, 0],
@@ -89,7 +89,7 @@ export const WORLDS: Record<WorldId, WorldConfig> = {
     secondaryHex: '#7c3aed',
     fogHex: '#040914',
     fogDensity: 0.024,
-    bloomStrength: 0.72,
+    bloomStrength: 0.50,
     sectorOrigin: [88, 0, -24],
     cameraOffset: [0, 2.6, 12.2],
     lookAtOffset: [0, 2.4, -1.5],
@@ -113,7 +113,7 @@ export const WORLDS: Record<WorldId, WorldConfig> = {
     secondaryHex: '#f97316',
     fogHex: '#040816',
     fogDensity: 0.025,
-    bloomStrength: 0.7,
+    bloomStrength: 0.49,
     sectorOrigin: [-88, 0, -24],
     cameraOffset: [0, 2.5, 11.8],
     lookAtOffset: [0, 2.4, -1.5],
@@ -137,7 +137,7 @@ export const WORLDS: Record<WorldId, WorldConfig> = {
     secondaryHex: '#a855f7',
     fogHex: '#0d0414',
     fogDensity: 0.024,
-    bloomStrength: 0.76,
+    bloomStrength: 0.53,
     sectorOrigin: [0, 0, -108],
     cameraOffset: [0, 2.55, 11.6],
     lookAtOffset: [0, 2.45, -1.5],

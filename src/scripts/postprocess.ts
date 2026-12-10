@@ -75,7 +75,7 @@ export function createPostPipeline(
   const renderPass = new RenderPass(scene, camera);
   composer.addPass(renderPass);
 
-  const bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.68, 0.45, 0.56);
+  const bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.48, 0.45, 0.68);
   composer.addPass(bloomPass);
 
   const cinemaPass = new ShaderPass(CyberCinemaShader);

@@ -160,7 +160,7 @@ export function initCyberMusicExperience(): () => void {
     group.add(floor);
 
     // Glowing 3D video portal screen
-    const texKey: TrackId = cfg.id === 'home' ? 'musica1' : cfg.id;
+    const texKey: TrackId = cfg.id === 'home' ? audioEngine.getActiveTrackId() : cfg.id;
     const screen = createNeonPortalScreen(
       audioEngine.getTexture(texKey),
       cfg.screenSize,
@@ -554,6 +554,16 @@ export function initCyberMusicExperience(): () => void {
   document.getElementById('cta-enter-music')?.addEventListener('click', () => {
     void navigateTo('musica1', true);
   });
+
+  // First user gesture: if autoplay with sound was blocked, unmute automatically
+  const onFirstGesture = async () => {
+    await audioEngine.resumePendingAudio();
+    syncAudioUi();
+    window.removeEventListener('pointerdown', onFirstGesture);
+    window.removeEventListener('keydown', onFirstGesture);
+  };
+  window.addEventListener('pointerdown', onFirstGesture);
+  window.addEventListener('keydown', onFirstGesture);
 
   // Wire Play/Pause, Mute/Unmute, Scrubber, Fullscreen
   playBtnEl?.addEventListener('click', async () => {

@@ -12,13 +12,14 @@ export interface AudioFrame {
 export class MusicVideoEngine {
   private videos = new Map<TrackId, HTMLVideoElement>();
   private textures = new Map<TrackId, THREE.VideoTexture>();
-  private activeTrack: TrackId = 'musica1';
+  private activeTrack: TrackId = 'musica2';
   private audioCtx: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
   private gainNode: GainNode | null = null;
   private freqData = new Uint8Array(64);
   private muted = true;
   private audioWired = false;
+  private pendingAutoUnlock = false;
 
   constructor() {
     for (const id of MENU_TRACKS) {
@@ -82,6 +83,7 @@ export class MusicVideoEngine {
   }
 
   async unlockAudio(): Promise<void> {
+    this.pendingAutoUnlock = false;
     this.ensureAudioGraph();
     if (this.audioCtx && this.audioCtx.state === 'suspended') {
       await this.audioCtx.resume();
@@ -97,11 +99,21 @@ export class MusicVideoEngine {
       await this.unlockAudio();
     } else {
       this.muted = true;
+      this.pendingAutoUnlock = false;
       for (const [, video] of this.videos) {
         video.muted = true;
       }
     }
     return this.muted;
+  }
+
+  /** Unmute automatically after the browser blocks sound autoplay (needs a user gesture). */
+  async resumePendingAudio(): Promise<void> {
+    if (this.pendingAutoUnlock) {
+      await this.unlockAudio();
+      const v = this.getActiveVideo();
+      if (v.paused) await v.play().catch(() => {});
+    }
   }
 
   async switchToWorld(worldId: WorldId, unmuteIfInteracted = false): Promise<void> {
@@ -149,10 +161,31 @@ export class MusicVideoEngine {
     }
   }
 
-  startInitialPreview(): void {
-    const v1 = this.videos.get('musica1')!;
-    v1.muted = true;
-    v1.play().catch(() => {});
+  async startInitialPreview(): Promise<void> {
+    this.ensureAudioGraph();
+    if (this.audioCtx && this.audioCtx.state === 'suspended') {
+      this.audioCtx.resume().catch(() => {});
+    }
+    const v = this.getActiveVideo();
+
+    // Try to start with sound (works if the browser already allows it)
+    this.muted = false;
+    for (const [id, video] of this.videos) {
+      video.muted = id !== this.activeTrack;
+    }
+    try {
+      await v.play();
+      return;
+    } catch {
+      // Autoplay with sound blocked -> start muted and unmute on first gesture
+    }
+
+    this.muted = true;
+    this.pendingAutoUnlock = true;
+    for (const [, video] of this.videos) {
+      video.muted = true;
+    }
+    await v.play().catch(() => {});
   }
 
   getAudioFrame(elapsedTime: number): AudioFrame {
