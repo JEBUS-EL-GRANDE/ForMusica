@@ -355,6 +355,7 @@ export function prepareBlenderModel(
     secondaryHex: string;
     emissiveKeywords: string[];
     focusRange?: { maxAbsX?: number; minZ?: number; maxZ?: number };
+    materialBoost?: number;
   }
 ): THREE.Group {
   const wrapper = new THREE.Group();
@@ -400,7 +401,7 @@ export function prepareBlenderModel(
         });
       }
       // Deep moody surface that catches neon bounce lighting cleanly
-      base.multiplyScalar(0.55);
+      base.multiplyScalar(options.materialBoost ?? 0.55);
       return new THREE.MeshStandardMaterial({
         color: base,
         roughness: 0.48,

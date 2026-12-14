@@ -156,8 +156,10 @@ export function initCyberMusicExperience(): () => void {
     scene.add(group);
 
     // Wet reflective floor
-    const floor = createWetFloor(48, 52, cfg.accentHex, cfg.id === 'home');
-    group.add(floor);
+    if (cfg.id !== 'musica3') {
+      const floor = createWetFloor(48, 52, cfg.accentHex, cfg.id === 'home');
+      group.add(floor);
+    }
 
     // Glowing 3D video portal screen
     const texKey: TrackId = cfg.id === 'home' ? audioEngine.getActiveTrackId() : cfg.id;
@@ -207,13 +209,6 @@ export function initCyberMusicExperience(): () => void {
       group.add(ruinasPlane);
     }
 
-    if (cfg.id === 'musica3') {
-      // Dramatic volumetric ruins behind the neon flora
-      const ruinasBackdrop = createSoftBackdropPlane(ruinasTex, 28, 17, cfg.secondaryHex);
-      ruinasBackdrop.position.set(0, 6.8, -11.5);
-      group.add(ruinasBackdrop);
-    }
-
     return runtime;
   };
 
@@ -258,26 +253,24 @@ export function initCyberMusicExperience(): () => void {
     },
     {
       worldId: 'musica3',
-      url: asset('/models/flower-scattering.glb'),
+      url: asset('/models/snow_landscape.glb'),
       setup(raw, sector) {
-        // Create mirrored glowing botanical clusters flanking the crimson stage
-        const leftCluster = prepareBlenderModel(raw, {
-          targetWidth: 6.8,
-          accentHex: '#ff1e8a',
-          secondaryHex: '#a855f7',
-          emissiveKeywords: ['bluebell', 'flower', 'leaf', 'branch', 'plane'],
+        // glTF no exporta volúmenes: "Bruma_Volumen" llega como un cubo opaco
+        // gigante que taparía toda la escena.
+        raw.getObjectByName('Bruma_Volumen')?.removeFromParent();
+
+        // Escena a escala real (carretera de 6 m): se anula el recentrado del
+        // helper para conservar las coordenadas y la composición de Blender.
+        const landscape = prepareBlenderModel(raw, {
+          targetWidth: 70,
+          accentHex: '#dff3ff',
+          secondaryHex: '#38bdf8',
+          emissiveKeywords: ['luces'],
+          focusRange: { maxAbsX: 15, minZ: -62, maxZ: 12 },
+          materialBoost: 1,
         });
-        leftCluster.position.set(-6.4, 0.4, 0.2);
-        leftCluster.rotation.y = 0.55;
-
-        const rightCluster = leftCluster.clone();
-        rightCluster.position.set(6.4, 0.4, 0.2);
-        rightCluster.rotation.y = -0.55;
-
-        const floatGroup = new THREE.Group();
-        floatGroup.add(leftCluster, rightCluster);
-        sector.group.add(floatGroup);
-        sector.animatedGroup = floatGroup;
+        landscape.position.set(-raw.position.x, -raw.position.y, -raw.position.z);
+        sector.group.add(landscape);
       },
     },
   ];
