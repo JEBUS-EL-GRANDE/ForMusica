@@ -710,6 +710,115 @@ export function createDampRoadReflection(
 }
 
 /**
+ * Adds a translucent wet-puddle Reflector film over 3D cobblestones so the
+ * stones stay visible while showing a subtle video & neon reflection.
+ */
+export function createWetCobbleReflection(
+  width: number,
+  depth: number
+): { mesh: THREE.Mesh; material: THREE.ShaderMaterial } {
+  const cobbleReflectorShader = {
+    name: 'WetCobbleReflectorShader',
+    uniforms: {
+      color: { value: null },
+      tDiffuse: { value: null },
+      textureMatrix: { value: null },
+      uSize: { value: new THREE.Vector2(width, depth) },
+      uTime: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      uniform mat4 textureMatrix;
+      varying vec4 vProjUv;
+      varying vec2 vLocalUv;
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
+      void main() {
+        vLocalUv = uv;
+        vProjUv = textureMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        #include <logdepthbuf_vertex>
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 color;
+      uniform sampler2D tDiffuse;
+      uniform vec2 uSize;
+      uniform float uTime;
+      varying vec4 vProjUv;
+      varying vec2 vLocalUv;
+      #include <logdepthbuf_pars_fragment>
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float noise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+      }
+
+      void main() {
+        #include <logdepthbuf_fragment>
+        vec2 wp = (vLocalUv - 0.5) * uSize;
+
+        // Organic puddle distribution + center bridge corridor dampness
+        float puddleN = noise(wp * 0.42) * 0.65 + noise(wp * 1.15 + 3.7) * 0.35;
+        float puddle = smoothstep(0.28, 0.72, puddleN);
+        float centerBoost = 1.0 - smoothstep(1.8, 4.8, abs(wp.x));
+        float wetness = clamp(0.16 + puddle * 0.56 + centerBoost * 0.28, 0.0, 1.0);
+
+        // Subtle stone micro-distortion + gentle water shimmer
+        vec2 micro = (vec2(
+          noise(wp * 5.5 + uTime * 0.12),
+          noise(wp * 5.5 + 17.3 - uTime * 0.1)
+        ) - 0.5) * 0.022 * (1.0 - puddle * 0.55);
+
+        vec4 projUv = vProjUv;
+        projUv.xy += micro * projUv.w;
+        vec4 refl = texture2DProj(tDiffuse, projUv);
+
+        float luma = dot(refl.rgb, vec3(0.2126, 0.7152, 0.0722));
+        float reflAlpha = wetness * (0.06 + smoothstep(0.05, 0.68, luma) * 0.28);
+
+        // Soften reflection near bridge edges so curbs stay clean
+        float edgeFade = 1.0 - smoothstep(0.42, 0.5, abs(vLocalUv.x - 0.5));
+        float alpha = clamp(reflAlpha * edgeFade, 0.0, 0.38);
+        vec3 col = mix(color * 0.28, refl.rgb, smoothstep(0.03, 0.35, luma));
+
+        gl_FragColor = vec4(col, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  };
+
+  const reflector = new Reflector(new THREE.PlaneGeometry(width, depth), {
+    clipBias: 0.004,
+    textureWidth: 1024,
+    textureHeight: 1024,
+    color: 0x3b4856,
+    shader: cobbleReflectorShader,
+  });
+
+  const material = reflector.material as THREE.ShaderMaterial;
+  material.transparent = true;
+  material.depthWrite = false;
+
+  reflector.rotation.x = -Math.PI / 2;
+  reflector.position.y = 0.052;
+  reflector.name = 'Wet_Cobble_Reflection';
+  return { mesh: reflector, material };
+}
+
+/**
  * Samples the dominant ambient color of an HTMLVideoElement at a low cadence
  * using a tiny offscreen canvas, weighting saturated pixels slightly higher so
  * dark music videos still yield a tasteful, colorful Ambilight tint.

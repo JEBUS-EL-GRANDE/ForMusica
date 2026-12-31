@@ -12,6 +12,7 @@ import {
   createVideoAmbilightBackdrop,
   createVideoColorSampler,
   createVolumetricShafts,
+  createWetCobbleReflection,
   createWetFloor,
   prepareBlenderModel,
   type PortalScreenRig,
@@ -121,7 +122,7 @@ export function initCyberMusicExperience(): () => void {
     initialCfg.fov,
     window.innerWidth / window.innerHeight,
     0.1,
-    180
+    260
   );
 
   const cameraRig = {
@@ -157,13 +158,47 @@ export function initCyberMusicExperience(): () => void {
 
   const sectors = new Map<WorldId, SectorRuntime>();
 
+  const createSceneAmbilight = (
+    worldId: TrackId,
+    size: [number, number],
+    pos: [number, number, number],
+    initialHex: string,
+    strength = 0.46
+  ) => {
+    const ambilight = createVideoAmbilightBackdrop(WORLDS[worldId].fogHex, size[0], size[1]);
+    ambilight.mesh.position.set(...pos);
+    ambilight.material.uniforms.uStrength.value = strength;
+
+    const baseFog = new THREE.Color(WORLDS[worldId].fogHex);
+    const sampledVideoColor = new THREE.Color(initialHex);
+    const tintedBg = new THREE.Color();
+
+    return {
+      mesh: ambilight.mesh,
+      update(activeWorld: WorldId) {
+        if (activeWorld !== worldId) return;
+        videoColorSampler.sample(audioEngine.getActiveVideo(), sampledVideoColor, performance.now());
+        ambilight.material.uniforms.uVideoColor.value.copy(sampledVideoColor);
+
+        if (!activeTimeline?.isActive()) {
+          tintedBg.copy(baseFog).lerp(sampledVideoColor, 0.24);
+          const fog = scene.fog as THREE.FogExp2;
+          const bg = scene.background as THREE.Color;
+          fog.color.lerp(tintedBg, 0.08);
+          bg.lerp(tintedBg, 0.08);
+          hemiLight.color.copy(baseHemiSky).lerp(sampledVideoColor, 0.28);
+        }
+      },
+    };
+  };
+
   const buildSector = (cfg: WorldConfig): SectorRuntime => {
     const group = new THREE.Group();
     group.position.set(...cfg.sectorOrigin);
     scene.add(group);
 
-    // Wet reflective floor (skip on scenes that include their own road geometry)
-    if (cfg.id !== 'musica1' && cfg.id !== 'musica3') {
+    // Wet reflective floor (skip on scenes that include their own ground/water geometry)
+    if (cfg.id !== 'musica1' && cfg.id !== 'musica2' && cfg.id !== 'musica3' && cfg.id !== 'musica4') {
       const floor = createWetFloor(48, 52, cfg.accentHex, cfg.id === 'home');
       group.add(floor);
     }
@@ -177,11 +212,18 @@ export function initCyberMusicExperience(): () => void {
       cfg.secondaryHex
     );
     screen.group.position.set(...cfg.screenOffset);
+    if (cfg.id === 'musica4') {
+      screen.group.rotation.y = 0.18;
+    }
     group.add(screen.group);
+
+    const hasCustomAnchor = cfg.id === 'musica2' || cfg.id === 'musica3' || cfg.id === 'musica4';
+    const focusX = cfg.id === 'musica4' ? cfg.screenOffset[0] : 0;
+    const focusZ = hasCustomAnchor ? cfg.screenOffset[2] : 0;
 
     // Volumetric light shafts
     const shafts = createVolumetricShafts(5, cfg.accentHex, 18, 13);
-    shafts.position.set(0, 0, -2.2);
+    shafts.position.set(focusX, 0, focusZ - 2.2);
     group.add(shafts);
 
     // Atmospheric particles
@@ -191,13 +233,17 @@ export function initCyberMusicExperience(): () => void {
       cfg.secondaryHex,
       [26, 9, 24]
     );
+    if (hasCustomAnchor) {
+      points.position.set(focusX, 0, focusZ + 5);
+    }
     group.add(points);
 
     // Cyberpunk edge lighting
-    const keySpot = new THREE.PointLight(cfg.accentHex, 26, 36, 1.5);
-    keySpot.position.set(-7, 6.5, 4);
-    const fillSpot = new THREE.PointLight(cfg.secondaryHex, 22, 36, 1.5);
-    fillSpot.position.set(7, 5.8, 3);
+    const isSnowScene = cfg.id === 'musica2';
+    const keySpot = new THREE.PointLight(cfg.accentHex, isSnowScene ? 5 : 26, 36, 1.5);
+    keySpot.position.set(focusX - 7, isSnowScene ? 9.0 : 6.5, focusZ + 4);
+    const fillSpot = new THREE.PointLight(cfg.secondaryHex, isSnowScene ? 5 : 22, 36, 1.5);
+    fillSpot.position.set(focusX + 7, isSnowScene ? 8.5 : 5.8, focusZ + 3);
     group.add(keySpot, fillSpot);
 
     const runtime: SectorRuntime = {
@@ -365,32 +411,13 @@ export function initCyberMusicExperience(): () => void {
         }
 
         // Fondo atmosférico detrás de toda la calle que adopta ligeramente el color del video musical
-        const ambilight = createVideoAmbilightBackdrop(WORLDS.musica1.fogHex, 86, 46);
-        ambilight.mesh.position.set(0, 11.5, -24.5);
+        const ambilight = createSceneAmbilight('musica1', [86, 46], [0, 11.5, -24.5], '#00a6c7');
         sector.group.add(ambilight.mesh);
-
-        const baseFog = new THREE.Color(WORLDS.musica1.fogHex);
-        const sampledVideoColor = new THREE.Color('#00a6c7');
-        const tintedBg = new THREE.Color();
 
         sector.onUpdate = (t: number) => {
           dampRoad.overlayMat.uniforms.uTime.value = t;
           if (rainMat) rainMat.uniforms.uTime.value = t;
-
-          // Solo muestrea y tiñe el fondo/niebla/luz de cielo mientras estamos en musica1
-          if (currentWorld === 'musica1') {
-            videoColorSampler.sample(audioEngine.getActiveVideo(), sampledVideoColor, performance.now());
-            ambilight.material.uniforms.uVideoColor.value.copy(sampledVideoColor);
-
-            if (!activeTimeline?.isActive()) {
-              tintedBg.copy(baseFog).lerp(sampledVideoColor, 0.24);
-              const fog = scene.fog as THREE.FogExp2;
-              const bg = scene.background as THREE.Color;
-              fog.color.lerp(tintedBg, 0.08);
-              bg.lerp(tintedBg, 0.08);
-              hemiLight.color.copy(baseHemiSky).lerp(sampledVideoColor, 0.28);
-            }
-          }
+          ambilight.update(currentWorld);
         };
 
         sector.group.add(raw);
@@ -398,25 +425,20 @@ export function initCyberMusicExperience(): () => void {
     },
     {
       worldId: 'musica2',
-      url: asset('/models/forest-landscape.glb'),
-      setup(raw, sector) {
-        const model = prepareBlenderModel(raw, {
-          targetWidth: 24,
-          accentHex: '#38bdf8',
-          secondaryHex: '#f97316',
-          emissiveKeywords: ['deer', 'leaf', 'leaves'],
-        });
-        model.position.set(0, 0, -1.5);
-        sector.group.add(model);
-      },
-    },
-    {
-      worldId: 'musica3',
-      url: asset('/models/snow_landscape.glb'),
+      url: asset('/models/02snow_landscape.glb'),
       setup(raw, sector) {
         // glTF no exporta volúmenes: "Bruma_Volumen" llega como un cubo opaco
         // gigante que taparía toda la escena.
         raw.getObjectByName('Bruma_Volumen')?.removeFromParent();
+
+        const branchSnowMeshes = new Set<THREE.Mesh>();
+        raw.traverse((obj) => {
+          if (!(obj instanceof THREE.Mesh)) return;
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          if (mats.some((m) => m?.name === 'Nieve_Rama')) {
+            branchSnowMeshes.add(obj);
+          }
+        });
 
         // Escena a escala real (carretera de 6 m): se anula el recentrado del
         // helper para conservar las coordenadas y la composición de Blender.
@@ -429,7 +451,226 @@ export function initCyberMusicExperience(): () => void {
           materialBoost: 1,
         });
         landscape.position.set(-raw.position.x, -raw.position.y, -raw.position.z);
-        sector.group.add(landscape);
+
+        // Materiales difusos sin reflejo especular Fresnel para evitar que el
+        // bounceLight de la pantalla borre la carretera con un destello blanco.
+        const roadMat = new THREE.MeshLambertMaterial({
+          color: 0x151922,
+          side: THREE.DoubleSide,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+          polygonOffsetUnits: -1,
+        });
+        const lineMat = new THREE.MeshLambertMaterial({
+          color: 0xcbd5e1,
+          side: THREE.DoubleSide,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+        });
+        const snowMat = new THREE.MeshLambertMaterial({
+          color: 0x8ea3bf,
+          side: THREE.DoubleSide,
+        });
+        const branchSnowMat = new THREE.MeshLambertMaterial({
+          color: 0x8fa5c4,
+          side: THREE.DoubleSide,
+        });
+
+        raw.traverse((obj) => {
+          if (!(obj instanceof THREE.Mesh)) return;
+          if (obj.name === 'Carretera') {
+            obj.position.y += 0.03;
+            obj.frustumCulled = false;
+            obj.material = roadMat;
+          } else if (obj.name === 'Linea_Central') {
+            obj.position.y += 0.035;
+            obj.frustumCulled = false;
+            obj.material = lineMat;
+          } else if (obj.name === 'Campo_Nieve') {
+            obj.material = snowMat;
+          } else if (branchSnowMeshes.has(obj)) {
+            obj.material = branchSnowMat;
+          }
+        });
+
+        const ambilight = createSceneAmbilight('musica2', [220, 95], [0, 22, -155], '#38bdf8', 0.42);
+        sector.onUpdate = () => {
+          ambilight.update(currentWorld);
+        };
+
+        const treeFill = new THREE.PointLight('#cfe8ff', 14, 34, 1.4);
+        treeFill.position.set(8, 10, -37);
+        sector.group.add(ambilight.mesh, landscape, treeFill);
+      },
+    },
+    {
+      worldId: 'musica3',
+      url: asset('/models/03bridge.glb'),
+      setup(raw, sector) {
+        // glTF no exporta volúmenes: "Volumen" llega como un cubo opaco gigante.
+        raw.getObjectByName('Volumen')?.removeFromParent();
+
+        const haloShaderMat = new THREE.ShaderMaterial({
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          uniforms: {
+            uColor: { value: new THREE.Color('#a5f3fc') },
+          },
+          vertexShader: /* glsl */ `
+            varying vec2 vUv;
+            void main() {
+              vUv = uv;
+              gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            }
+          `,
+          fragmentShader: /* glsl */ `
+            uniform vec3 uColor;
+            varying vec2 vUv;
+            void main() {
+              vec2 d = (vUv - vec2(0.5, 0.44)) * vec2(1.9, 2.1);
+              float glow = exp(-dot(d, d) * 3.4);
+              float edge = smoothstep(0.0, 0.25, vUv.x) * (1.0 - smoothstep(0.75, 1.0, vUv.x))
+                         * smoothstep(0.0, 0.25, vUv.y) * (1.0 - smoothstep(0.75, 1.0, vUv.y));
+              float a = clamp(glow * edge * 0.65, 0.0, 1.0);
+              gl_FragColor = vec4(uColor * a * 1.4, a);
+            }
+          `,
+        });
+
+        raw.traverse((obj) => {
+          if (!(obj instanceof THREE.Mesh)) return;
+          if (obj.name === 'Halo') {
+            obj.material = haloShaderMat;
+            return;
+          }
+
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          const nextMats = mats.map((m) => {
+            if (!(m instanceof THREE.MeshStandardMaterial)) return m;
+            m.side = THREE.DoubleSide;
+
+            if (m.name === 'Glow_Core') {
+              m.emissiveIntensity = Math.min(m.emissiveIntensity, 2.8);
+            } else if (m.name.startsWith('Losa_')) {
+              // Efecto de adoquines húmedos con clearcoat marcado
+              m.roughness = 0.18;
+              m.metalness = 0.06;
+              if (m instanceof THREE.MeshPhysicalMaterial) {
+                m.clearcoat = 0.9;
+                m.clearcoatRoughness = 0.09;
+                m.specularIntensity = 0.85;
+              }
+            } else if (m.name === 'Bordillo') {
+              m.roughness = 0.22;
+              if (m instanceof THREE.MeshPhysicalMaterial) {
+                m.clearcoat = 0.65;
+                m.clearcoatRoughness = 0.12;
+              }
+            } else if (m.name === 'Agua') {
+              m.roughness = 0.12;
+              m.metalness = 0.25;
+            }
+            return m;
+          });
+          obj.material = nextMats.length === 1 ? nextMats[0] : nextMats;
+        });
+
+        // Ligero reflejo del video sobre el pavimento mojado de adoquines
+        const wetCobble = createWetCobbleReflection(9.6, 74);
+        wetCobble.mesh.position.set(0, 0.052, -9);
+
+        // Fondo atmosférico detrás del puente que adopta los colores del video
+        const ambilight = createSceneAmbilight('musica3', [220, 95], [0, 18, -78], '#7dd3fc', 0.44);
+
+        const bridgeFill = new THREE.PointLight('#cfe8ff', 10, 40, 1.4);
+        bridgeFill.position.set(0, 7.5, 16);
+
+        sector.onUpdate = (t: number) => {
+          wetCobble.material.uniforms.uTime.value = t;
+          ambilight.update(currentWorld);
+        };
+
+        sector.group.add(ambilight.mesh, raw, wetCobble.mesh, bridgeFill);
+      },
+    },
+    {
+      worldId: 'musica4',
+      url: asset('/models/04pavilion.glb'),
+      setup(raw, sector) {
+        // glTF no exporta volúmenes: Niebla_Valle y Nube_* llegan como cajas opacas.
+        const toRemove: THREE.Object3D[] = [];
+        raw.traverse((obj) => {
+          if (
+            obj.name === 'Niebla_Valle' ||
+            obj.name.startsWith('Nube_') ||
+            obj.name.startsWith('Nubes_Base')
+          ) {
+            toRemove.push(obj);
+          }
+        });
+        toRemove.forEach((obj) => obj.removeFromParent());
+
+        // Materiales procedurales de Blender que pierden el baseColor al exportar a glTF
+        const proceduralFallbacks: Record<string, { color: number; roughness: number; metalness?: number }> = {
+          Madera_Columna_Z: { color: 0x351715, roughness: 0.38, metalness: 0.05 },
+          Madera_Tallada: { color: 0x2b1513, roughness: 0.44, metalness: 0.05 },
+          Madera_Viga_X: { color: 0x261412, roughness: 0.46, metalness: 0.05 },
+          Madera_Viga_Y: { color: 0x281412, roughness: 0.46, metalness: 0.05 },
+          Madera_Poste_Z: { color: 0x2e1614, roughness: 0.42, metalness: 0.05 },
+          Madera_Suelo_A: { color: 0x261a14, roughness: 0.52, metalness: 0.04 },
+          Madera_Suelo_B: { color: 0x1f1510, roughness: 0.52, metalness: 0.04 },
+          Madera_Suelo_C: { color: 0x2d1f18, roughness: 0.52, metalness: 0.04 },
+          Madera_Techo: { color: 0x1b1411, roughness: 0.62, metalness: 0.04 },
+          Piedra_Plataforma: { color: 0x222731, roughness: 0.68, metalness: 0.06 },
+          Piedra_Molduras: { color: 0x2d3340, roughness: 0.64, metalness: 0.06 },
+          Teja_Ceramica_Oscura: { color: 0x11151d, roughness: 0.32, metalness: 0.14 },
+          Teja_Cresta: { color: 0x171d28, roughness: 0.28, metalness: 0.18 },
+          Teja_Remate: { color: 0x1e2532, roughness: 0.3, metalness: 0.16 },
+          Montana_C: { color: 0x151e2c, roughness: 0.95, metalness: 0 },
+          Montana_B: { color: 0x101826, roughness: 0.95, metalness: 0 },
+          Montana_A: { color: 0x0c1320, roughness: 0.95, metalness: 0 },
+        };
+
+        raw.traverse((obj) => {
+          if (!(obj instanceof THREE.Mesh)) return;
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          mats.forEach((m) => {
+            if (!(m instanceof THREE.MeshStandardMaterial)) return;
+            m.side = THREE.DoubleSide;
+
+            const fallback = proceduralFallbacks[m.name];
+            if (fallback) {
+              m.color.setHex(fallback.color);
+              m.roughness = fallback.roughness;
+              if (fallback.metalness !== undefined) m.metalness = fallback.metalness;
+            }
+            if (m.name.startsWith('Farol_')) {
+              m.emissiveIntensity = Math.min(m.emissiveIntensity || 1.8, 2.4);
+            } else if (m.name === 'Agua_Nocturna') {
+              m.roughness = 0.08;
+              m.metalness = 0.18;
+              if (m instanceof THREE.MeshPhysicalMaterial) {
+                m.clearcoat = 0.85;
+                m.clearcoatRoughness = 0.08;
+              }
+            }
+          });
+        });
+
+        // Fondo atmosférico detrás de las montañas/lago que adopta los colores del video
+        const ambilight = createSceneAmbilight('musica4', [280, 120], [-4, 24, -185], '#ff6b4a', 0.44);
+
+        const pavilionWarmLight = new THREE.PointLight('#ffb085', 14, 34, 1.4);
+        pavilionWarmLight.position.set(-1, 5.5, -5);
+
+        sector.onUpdate = () => {
+          ambilight.update(currentWorld);
+        };
+
+        sector.group.add(ambilight.mesh, raw, pavilionWarmLight);
       },
     },
   ];
@@ -747,6 +988,7 @@ export function initCyberMusicExperience(): () => void {
     if (e.key === '1') void navigateTo('musica1', true);
     else if (e.key === '2') void navigateTo('musica2', true);
     else if (e.key === '3') void navigateTo('musica3', true);
+    else if (e.key === '4') void navigateTo('musica4', true);
     else if (e.key === '0' || e.key === 'Escape') void navigateTo('home', true);
     else if (e.code === 'Space' && e.target === document.body) {
       e.preventDefault();
@@ -793,7 +1035,7 @@ export function initCyberMusicExperience(): () => void {
     mouse.x += (mouse.tx - mouse.x) * 0.05;
     mouse.y += (mouse.ty - mouse.y) * 0.05;
 
-    const parallaxBoost = 1.09 * 1.09;
+    const parallaxBoost = 1.09 * 1.09 * 1.15 * 1.1 * 1.2;
     camera.position.set(
       cameraRig.basePos.x + mouse.x * (0.62 * parallaxBoost),
       cameraRig.basePos.y - mouse.y * (0.28 * parallaxBoost) + Math.sin(t * 0.8) * 0.04,
@@ -824,6 +1066,10 @@ export function initCyberMusicExperience(): () => void {
         tempColorA.lerp(tempColorB, hueShift);
       }
       sector.screen.setAccent(tempColorA, tempColorB, energy);
+      if (id === 'musica2') {
+        sector.screen.bounceLight.intensity *= 0.22;
+        sector.screen.rimLight.intensity *= 0.35;
+      }
 
       if (sector.animatedGroup) {
         sector.animatedGroup.position.y = Math.sin(t * 1.1) * 0.18 + audio.mid * 0.25;
