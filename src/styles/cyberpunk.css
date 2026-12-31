@@ -170,39 +170,10 @@ body {
   right: 32px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
 }
 
-.brand-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 12px;
-  background: transparent;
-  border: none;
-  color: var(--text);
-  cursor: pointer;
-  padding: 6px 0;
-  font-family: 'Chakra Petch', sans-serif;
-  letter-spacing: 0.26em;
-  text-transform: uppercase;
-  font-size: 0.82rem;
-  font-weight: 600;
-  transition: color 0.3s ease;
-}
-
-.brand-btn:hover {
-  color: var(--accent);
-}
-
-.brand-dot {
-  width: 8px;
-  height: 8px;
-  background: var(--accent);
-  box-shadow: 0 0 12px var(--accent), 0 0 24px var(--secondary);
-  transform: rotate(45deg);
-}
-
-.hud-top-right {
+.hud-top-left {
   display: flex;
   align-items: center;
   gap: 14px;
@@ -237,97 +208,6 @@ body {
   border-color: var(--accent);
   color: var(--accent);
   box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 45%, transparent);
-}
-
-/* Right-side Navigation Menu (replaces WORK / LAB / ABOUT -> MÚSICA 1, 2, 3) */
-.right-nav {
-  position: fixed;
-  right: 30px;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 20;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 18px;
-  pointer-events: auto;
-}
-
-.right-nav-kicker {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 0.62rem;
-  letter-spacing: 0.34em;
-  color: var(--muted);
-  writing-mode: vertical-rl;
-  transform: rotate(180deg);
-  margin-bottom: 6px;
-  opacity: 0.7;
-}
-
-.nav-item {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  background: transparent;
-  border: none;
-  color: rgba(244, 247, 255, 0.58);
-  cursor: pointer;
-  padding: 6px 2px;
-  font-family: 'Chakra Petch', sans-serif;
-  font-size: 0.85rem;
-  font-weight: 500;
-  letter-spacing: 0.28em;
-  text-transform: uppercase;
-  transition: color 0.3s ease, transform 0.3s ease, text-shadow 0.3s ease;
-}
-
-.nav-item .nav-num {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 0.65rem;
-  letter-spacing: 0.14em;
-  opacity: 0.55;
-}
-
-.nav-item .nav-bar {
-  width: 18px;
-  height: 1px;
-  background: rgba(255, 255, 255, 0.28);
-  transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1), background 0.3s, box-shadow 0.3s;
-}
-
-.nav-item:hover {
-  color: #ffffff;
-  transform: translateX(-4px);
-}
-
-.nav-item:hover .nav-bar {
-  width: 30px;
-  background: var(--accent);
-}
-
-.nav-item.is-active {
-  color: #ffffff;
-  text-shadow: 0 0 16px var(--accent);
-}
-
-.nav-item.is-active .nav-num {
-  color: var(--accent);
-  opacity: 1;
-}
-
-.nav-item.is-active .nav-bar {
-  width: 42px;
-  height: 2px;
-  background: var(--accent);
-  box-shadow: 0 0 12px var(--accent), 0 0 24px var(--secondary);
-}
-
-.nav-home-link {
-  margin-top: 8px;
-  font-size: 0.7rem;
-  letter-spacing: 0.28em;
-  opacity: 0.65;
 }
 
 /* Home Center CTA (VIEW WORK equivalent) */
@@ -506,31 +386,6 @@ body {
   box-shadow: 0 0 10px var(--accent);
 }
 
-.rail-blender-badge {
-  margin-top: 14px;
-  padding: 10px 12px;
-  border: 1px solid var(--border-dim);
-  background: rgba(5, 8, 18, 0.55);
-  backdrop-filter: blur(8px);
-}
-
-.rail-blender-badge span {
-  display: block;
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 0.58rem;
-  letter-spacing: 0.22em;
-  color: var(--muted);
-}
-
-.rail-blender-badge strong {
-  display: block;
-  margin-top: 4px;
-  font-size: 0.72rem;
-  letter-spacing: 0.12em;
-  color: var(--accent);
-  font-weight: 500;
-}
-
 /* Bottom Audio / Video Cinema Deck */
 .cinema-deck {
   position: absolute;
@@ -676,9 +531,6 @@ body {
 @media (max-width: 900px) {
   .left-rail {
     display: none;
-  }
-  .right-nav {
-    right: 16px;
   }
   .cinema-deck {
     left: 16px;

@@ -5,8 +5,12 @@ import { WORLDS, asset, type TrackId, type WorldConfig, type WorldId } from '../
 import { createPostPipeline } from './postprocess';
 import { MusicVideoEngine } from './audioEngine';
 import {
+  createAnimatedRainFromMesh,
+  createDampRoadReflection,
   createFloatingParticles,
   createNeonPortalScreen,
+  createVideoAmbilightBackdrop,
+  createVideoColorSampler,
   createVolumetricShafts,
   createWetFloor,
   prepareBlenderModel,
@@ -20,6 +24,7 @@ interface SectorRuntime {
   particlesMat: THREE.ShaderMaterial;
   extraLights: THREE.PointLight[];
   animatedGroup?: THREE.Object3D;
+  onUpdate?: (t: number) => void;
 }
 
 function createSoftBackdropPlane(texture: THREE.Texture, w: number, h: number, tintHex: string): THREE.Mesh {
@@ -137,11 +142,13 @@ export function initCyberMusicExperience(): () => void {
   // Global cinematic ambient + key fill
   const ambientLight = new THREE.AmbientLight(0x1b233a, 1.35);
   scene.add(ambientLight);
-  const hemiLight = new THREE.HemisphereLight(0x4663a8, 0x070811, 0.9);
+  const baseHemiSky = new THREE.Color(0x4663a8);
+  const hemiLight = new THREE.HemisphereLight(baseHemiSky.getHex(), 0x070811, 0.9);
   scene.add(hemiLight);
 
   const post = createPostPipeline(renderer, scene, camera);
   const audioEngine = new MusicVideoEngine();
+  const videoColorSampler = createVideoColorSampler();
   const gltfLoader = new GLTFLoader();
   const texLoader = new THREE.TextureLoader();
 
@@ -155,8 +162,8 @@ export function initCyberMusicExperience(): () => void {
     group.position.set(...cfg.sectorOrigin);
     scene.add(group);
 
-    // Wet reflective floor
-    if (cfg.id !== 'musica3') {
+    // Wet reflective floor (skip on scenes that include their own road geometry)
+    if (cfg.id !== 'musica1' && cfg.id !== 'musica3') {
       const floor = createWetFloor(48, 52, cfg.accentHex, cfg.id === 'home');
       group.add(floor);
     }
@@ -224,17 +231,169 @@ export function initCyberMusicExperience(): () => void {
   }> = [
     {
       worldId: 'musica1',
-      url: asset('/models/japan-house.glb'),
+      url: asset('/models/01pasoCebra.glb'),
       setup(raw, sector) {
-        const model = prepareBlenderModel(raw, {
-          targetWidth: 22,
-          accentHex: '#00f0ff',
-          secondaryHex: '#ff007f',
-          emissiveKeywords: ['lamp', 'lantern', 'emission', 'light', 'head'],
-          focusRange: { maxAbsX: 28, minZ: -38, maxZ: 26 },
+        // glTF no exporta volúmenes: "Volumen_Niebla" llega como un cubo opaco
+        // que taparía toda la calle.
+        raw.getObjectByName('Volumen_Niebla')?.removeFromParent();
+
+        // Materiales procedurales de Blender pierden el baseColor al exportar a
+        // glTF y llegan blancos; les aplicamos tonos nocturnos conservando el
+        // resto de materiales y emisivos originales de la escena.
+        const proceduralFallbacks: Record<string, { color: number; roughness: number; metalness?: number }> = {
+          Asfalto: { color: 0x11151f, roughness: 0.22, metalness: 0.35 },
+          Acera: { color: 0x1a1f2d, roughness: 0.34, metalness: 0.2 },
+          Edificio: { color: 0x1b202e, roughness: 0.72, metalness: 0.18 },
+          Pintura_Via: { color: 0xcbd5e1, roughness: 0.38, metalness: 0.08 },
+        };
+
+        let rainMesh: THREE.Mesh | null = null;
+        let asphaltObj: THREE.Object3D | null = null;
+
+        // Separa las ventanas/comercios/persianas de los muros (x = ±7, z = -14.4)
+        // para eliminar el Z-fighting que hacía parpadear las ventanas al moverse la cámara.
+        const pushFromWalls = (mesh: THREE.Mesh, offset: number) => {
+          const geom = mesh.geometry;
+          const pos = geom.getAttribute('position');
+          if (!pos) return;
+          for (let i = 0; i < pos.count; i++) {
+            const x = pos.getX(i);
+            const z = pos.getZ(i);
+            if (Math.abs(x + 7) < 0.04) pos.setX(i, -7 + offset);
+            else if (Math.abs(x - 7) < 0.04) pos.setX(i, 7 - offset);
+            if (Math.abs(z + 14.4) < 0.04) pos.setZ(i, -14.4 + offset);
+          }
+          pos.needsUpdate = true;
+          geom.computeBoundingSphere();
+        };
+
+        const litWindowMaterials = new Set([
+          'Ventana_Ambar',
+          'Ventana_Calida',
+          'Ventana_Fria',
+          'Ventana_Rosa',
+          'Local_Calido',
+          'Local_Frio',
+        ]);
+        const glassMeshNames = new Set([
+          'Ventanas_Cristal_Noche',
+          'Ventanas_Luz_Ambar',
+          'Ventanas_Luz_Calida',
+          'Ventanas_Luz_Fria',
+          'Ventanas_Luz_Rosa',
+          'Comercios_Luz_local_calido',
+          'Comercios_Luz_local_frio',
+          'Letrero_Cafe',
+        ]);
+        const blindMeshNames = new Set([
+          'Ventanas_Persianas',
+          'Comercios_Persianas',
+          'Comercios_Persianas_Metal',
+        ]);
+
+        raw.traverse((obj) => {
+          if (!(obj instanceof THREE.Mesh)) return;
+          if (obj.name === 'Lluvia') rainMesh = obj;
+          if (obj.name === 'Asfalto') asphaltObj = obj;
+
+          if (glassMeshNames.has(obj.name)) pushFromWalls(obj, 0.02);
+          else if (blindMeshNames.has(obj.name)) pushFromWalls(obj, 0.034);
+
+          const isBuilding = obj.name.startsWith('Edificio_');
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          const nextMats = mats.map((m) => {
+            if (!(m instanceof THREE.MeshStandardMaterial)) return m;
+            const fallback = proceduralFallbacks[m.name];
+            if (fallback) {
+              m.color.setHex(fallback.color);
+              m.roughness = fallback.roughness;
+              if (fallback.metalness !== undefined) m.metalness = fallback.metalness;
+            }
+            if (litWindowMaterials.has(m.name)) {
+              // Solo el color de luz constante, sin parpadeo por iluminación ni Z-fighting
+              return new THREE.MeshBasicMaterial({
+                name: m.name,
+                color: m.emissive.clone().multiplyScalar(1.15),
+                toneMapped: false,
+                side: THREE.DoubleSide,
+                polygonOffset: true,
+                polygonOffsetFactor: -2,
+                polygonOffsetUnits: -2,
+              });
+            }
+            if (m.name !== 'Lluvia' && m.emissiveIntensity > 3.5) {
+              // Evita que emisivos extremos de Blender (p. ej. Farol_Luz = 60) saturen el bloom
+              m.emissiveIntensity = 3.5;
+            }
+            if (isBuilding) {
+              m.polygonOffset = true;
+              m.polygonOffsetFactor = 2;
+              m.polygonOffsetUnits = 2;
+              m.side = THREE.FrontSide;
+            } else if (blindMeshNames.has(obj.name)) {
+              m.polygonOffset = true;
+              m.polygonOffsetFactor = -4;
+              m.polygonOffsetUnits = -4;
+              m.side = THREE.DoubleSide;
+            } else if (glassMeshNames.has(obj.name)) {
+              m.polygonOffset = true;
+              m.polygonOffsetFactor = -2;
+              m.polygonOffsetUnits = -2;
+              m.side = THREE.DoubleSide;
+            } else {
+              m.side = THREE.DoubleSide;
+            }
+            return m;
+          });
+          obj.material = nextMats.length === 1 ? nextMats[0] : nextMats;
         });
-        model.position.set(0, 0, -2.5);
-        sector.group.add(model);
+
+        // Baja ligeramente el asfalto base y añade espejo damp con reflejo del video + ondas de lluvia
+        if (asphaltObj) (asphaltObj as THREE.Object3D).position.y -= 0.008;
+        const dampRoad = createDampRoadReflection(11, 34, '#00f0ff');
+        sector.group.add(dampRoad.group);
+
+        // Sustituye la lluvia estática por una animada con el 40% de las gotas (60% menos)
+        let rainMat: THREE.ShaderMaterial | null = null;
+        if (rainMesh) {
+          const animatedRain = createAnimatedRainFromMesh(rainMesh, 0.4);
+          if (animatedRain) {
+            (rainMesh as THREE.Mesh).removeFromParent();
+            raw.add(animatedRain.mesh);
+            rainMat = animatedRain.material;
+          }
+        }
+
+        // Fondo atmosférico detrás de toda la calle que adopta ligeramente el color del video musical
+        const ambilight = createVideoAmbilightBackdrop(WORLDS.musica1.fogHex, 86, 46);
+        ambilight.mesh.position.set(0, 11.5, -24.5);
+        sector.group.add(ambilight.mesh);
+
+        const baseFog = new THREE.Color(WORLDS.musica1.fogHex);
+        const sampledVideoColor = new THREE.Color('#00a6c7');
+        const tintedBg = new THREE.Color();
+
+        sector.onUpdate = (t: number) => {
+          dampRoad.overlayMat.uniforms.uTime.value = t;
+          if (rainMat) rainMat.uniforms.uTime.value = t;
+
+          // Solo muestrea y tiñe el fondo/niebla/luz de cielo mientras estamos en musica1
+          if (currentWorld === 'musica1') {
+            videoColorSampler.sample(audioEngine.getActiveVideo(), sampledVideoColor, performance.now());
+            ambilight.material.uniforms.uVideoColor.value.copy(sampledVideoColor);
+
+            if (!activeTimeline?.isActive()) {
+              tintedBg.copy(baseFog).lerp(sampledVideoColor, 0.24);
+              const fog = scene.fog as THREE.FogExp2;
+              const bg = scene.background as THREE.Color;
+              fog.color.lerp(tintedBg, 0.08);
+              bg.lerp(tintedBg, 0.08);
+              hemiLight.color.copy(baseHemiSky).lerp(sampledVideoColor, 0.28);
+            }
+          }
+        };
+
+        sector.group.add(raw);
       },
     },
     {
@@ -346,7 +505,6 @@ export function initCyberMusicExperience(): () => void {
   const statusPillEl = document.getElementById('status-pill');
   const deckTitleEl = document.getElementById('deck-track-title');
   const deckGenreEl = document.getElementById('deck-track-genre');
-  const blenderSourceEl = document.getElementById('rail-blender-source');
   const playBtnEl = document.getElementById('deck-play-btn');
   const audioBtnEl = document.getElementById('audio-toggle-btn');
   const scrubberEl = document.getElementById('deck-scrubber') as HTMLInputElement | null;
@@ -394,7 +552,6 @@ export function initCyberMusicExperience(): () => void {
     if (statusPillEl) statusPillEl.textContent = cfg.code;
     if (deckTitleEl) deckTitleEl.textContent = activeTrackCfg.title;
     if (deckGenreEl) deckGenreEl.textContent = activeTrackCfg.genre;
-    if (blenderSourceEl) blenderSourceEl.textContent = cfg.blenderSource;
   }
 
   function syncAudioUi(): void {
@@ -523,6 +680,7 @@ export function initCyberMusicExperience(): () => void {
     tl.to(fog.color, { r: targetFogColor.r, g: targetFogColor.g, b: targetFogColor.b, duration: dur * 0.85, ease: 'sine.inOut' }, 0);
     tl.to(bg, { r: targetFogColor.r, g: targetFogColor.g, b: targetFogColor.b, duration: dur * 0.85, ease: 'sine.inOut' }, 0);
     tl.to(fog, { density: cfg.fogDensity, duration: dur * 0.85, ease: 'sine.inOut' }, 0);
+    tl.to(hemiLight.color, { r: baseHemiSky.r, g: baseHemiSky.g, b: baseHemiSky.b, duration: dur * 0.85, ease: 'sine.inOut' }, 0);
     tl.to(post.bloomPass, { strength: cfg.bloomStrength, duration: dur * 0.85, ease: 'sine.inOut' }, 0);
     tl.to(
       post.cinemaPass.uniforms.uAccent.value,
@@ -635,14 +793,15 @@ export function initCyberMusicExperience(): () => void {
     mouse.x += (mouse.tx - mouse.x) * 0.05;
     mouse.y += (mouse.ty - mouse.y) * 0.05;
 
+    const parallaxBoost = 1.09 * 1.09;
     camera.position.set(
-      cameraRig.basePos.x + mouse.x * 0.62,
-      cameraRig.basePos.y - mouse.y * 0.28 + Math.sin(t * 0.8) * 0.04,
+      cameraRig.basePos.x + mouse.x * (0.62 * parallaxBoost),
+      cameraRig.basePos.y - mouse.y * (0.28 * parallaxBoost) + Math.sin(t * 0.8) * 0.04,
       cameraRig.basePos.z
     );
     camera.lookAt(
-      cameraRig.lookAt.x + mouse.x * 0.22,
-      cameraRig.lookAt.y - mouse.y * 0.12,
+      cameraRig.lookAt.x + mouse.x * (0.22 * parallaxBoost),
+      cameraRig.lookAt.y - mouse.y * (0.12 * parallaxBoost),
       cameraRig.lookAt.z
     );
 
@@ -669,6 +828,7 @@ export function initCyberMusicExperience(): () => void {
       if (sector.animatedGroup) {
         sector.animatedGroup.position.y = Math.sin(t * 1.1) * 0.18 + audio.mid * 0.25;
       }
+      sector.onUpdate?.(t);
     }
 
     // Update HUD EQ bars & scrubber

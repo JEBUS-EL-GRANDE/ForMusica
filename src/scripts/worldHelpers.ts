@@ -426,3 +426,400 @@ export function prepareBlenderModel(
   return wrapper;
 }
 
+/**
+ * Converts a static Blender crossed-quad rain mesh (8 verts / 12 indices per drop)
+ * into a GPU-animated rain shader, keeping only `keepRatio` of the drops.
+ */
+export function createAnimatedRainFromMesh(
+  sourceMesh: THREE.Mesh,
+  keepRatio = 0.4
+): { mesh: THREE.Mesh; material: THREE.ShaderMaterial } | null {
+  const srcGeom = sourceMesh.geometry;
+  const posAttr = srcGeom.getAttribute('position');
+  const idxAttr = srcGeom.getIndex();
+  if (!posAttr || !idxAttr) return null;
+
+  const vertsPerDrop = 8;
+  const indicesPerDrop = 12;
+  const totalDrops = Math.floor(posAttr.count / vertsPerDrop);
+  if (totalDrops === 0 || idxAttr.count < totalDrops * indicesPerDrop) return null;
+
+  // Deterministic pseudo-random shuffle so kept drops stay evenly distributed
+  let seed = 0x5f3759df;
+  const rand = (): number => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  const order = Array.from({ length: totalDrops }, (_, i) => i);
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [order[i], order[j]] = [order[j], order[i]];
+  }
+
+  const keepCount = Math.max(1, Math.round(totalDrops * keepRatio));
+  const kept = order.slice(0, keepCount);
+
+  const newPos = new Float32Array(keepCount * vertsPerDrop * 3);
+  const newCenter = new Float32Array(keepCount * vertsPerDrop * 3);
+  const newPhase = new Float32Array(keepCount * vertsPerDrop);
+  const newSpeed = new Float32Array(keepCount * vertsPerDrop);
+  const newIsTop = new Float32Array(keepCount * vertsPerDrop);
+  const newAlpha = new Float32Array(keepCount * vertsPerDrop);
+  const newIndices = new Uint32Array(keepCount * indicesPerDrop);
+
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < posAttr.count; i++) {
+    const y = posAttr.getY(i);
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+
+  for (let k = 0; k < kept.length; k++) {
+    const srcDrop = kept[k];
+    const srcVBase = srcDrop * vertsPerDrop;
+    const dstVBase = k * vertsPerDrop;
+
+    let cx = 0;
+    let cy = 0;
+    let cz = 0;
+    for (let v = 0; v < vertsPerDrop; v++) {
+      cx += posAttr.getX(srcVBase + v);
+      cy += posAttr.getY(srcVBase + v);
+      cz += posAttr.getZ(srcVBase + v);
+    }
+    cx /= vertsPerDrop;
+    cy /= vertsPerDrop;
+    cz /= vertsPerDrop;
+
+    const phase = rand();
+    const speed = 7.4 + rand() * 5.2;
+    const alpha = 0.24 + rand() * 0.28;
+
+    for (let v = 0; v < vertsPerDrop; v++) {
+      const si = srcVBase + v;
+      const di = dstVBase + v;
+      const vx = posAttr.getX(si);
+      const vy = posAttr.getY(si);
+      const vz = posAttr.getZ(si);
+
+      newPos[di * 3] = vx;
+      newPos[di * 3 + 1] = vy;
+      newPos[di * 3 + 2] = vz;
+
+      newCenter[di * 3] = cx;
+      newCenter[di * 3 + 1] = cy;
+      newCenter[di * 3 + 2] = cz;
+
+      newPhase[di] = phase;
+      newSpeed[di] = speed;
+      newIsTop[di] = vy >= cy ? 1.0 : 0.0;
+      newAlpha[di] = alpha;
+    }
+
+    const srcIBase = srcDrop * indicesPerDrop;
+    const dstIBase = k * indicesPerDrop;
+    for (let idx = 0; idx < indicesPerDrop; idx++) {
+      newIndices[dstIBase + idx] = dstVBase + (idxAttr.getX(srcIBase + idx) - srcVBase);
+    }
+  }
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.BufferAttribute(newPos, 3));
+  geom.setAttribute('aCenter', new THREE.BufferAttribute(newCenter, 3));
+  geom.setAttribute('aPhase', new THREE.BufferAttribute(newPhase, 1));
+  geom.setAttribute('aSpeed', new THREE.BufferAttribute(newSpeed, 1));
+  geom.setAttribute('aIsTop', new THREE.BufferAttribute(newIsTop, 1));
+  geom.setAttribute('aAlpha', new THREE.BufferAttribute(newAlpha, 1));
+  geom.setIndex(new THREE.BufferAttribute(newIndices, 1));
+
+  const height = Math.max(maxY - minY, 1.0);
+  const material = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uMinY: { value: minY },
+      uMaxY: { value: maxY },
+      uHeight: { value: height },
+      uColor: { value: new THREE.Color('#a8cbff') },
+    },
+    vertexShader: /* glsl */ `
+      attribute vec3 aCenter;
+      attribute float aPhase;
+      attribute float aSpeed;
+      attribute float aIsTop;
+      attribute float aAlpha;
+
+      uniform float uTime;
+      uniform float uMaxY;
+      uniform float uHeight;
+
+      varying float vIsTop;
+      varying float vAlpha;
+
+      void main() {
+        float p = fract(aPhase + (uTime * aSpeed) / uHeight);
+        float baseY = uMaxY - p * uHeight;
+        vec3 local = position - aCenter;
+
+        // Slight slanted fall matching Blender's rain streak tilt + gentle breeze sway
+        float swayX = sin(uTime * 0.9 + aPhase * 6.2831853) * 0.045;
+        vec3 animated = vec3(
+          aCenter.x + (p - 0.5) * 0.72 + local.x + swayX,
+          baseY + local.y,
+          aCenter.z - (p - 0.5) * 0.28 + local.z
+        );
+
+        float edgeFade = smoothstep(0.0, 0.11, p) * smoothstep(1.0, 0.87, p);
+        vIsTop = aIsTop;
+        vAlpha = aAlpha * edgeFade;
+
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(animated, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      varying float vIsTop;
+      varying float vAlpha;
+
+      void main() {
+        float streakGrad = mix(1.0, 0.18, vIsTop);
+        float a = clamp(vAlpha * streakGrad, 0.0, 1.0);
+        gl_FragColor = vec4(uColor * a * 1.35, a);
+      }
+    `,
+  });
+
+  const mesh = new THREE.Mesh(geom, material);
+  mesh.name = 'Lluvia_Animada';
+  mesh.frustumCulled = false;
+  return { mesh, material };
+}
+
+/**
+ * Adds a slightly wet reflective asphalt surface (with planar mirror video/light reflections
+ * and faint animated raindrop ripple rings) sized for the 01pasoCebra street corridor.
+ */
+export function createDampRoadReflection(
+  width: number,
+  depth: number,
+  accentHex: string
+): { group: THREE.Group; overlayMat: THREE.ShaderMaterial } {
+  const group = new THREE.Group();
+
+  const reflector = new Reflector(new THREE.PlaneGeometry(width, depth), {
+    clipBias: 0.003,
+    textureWidth: 1024,
+    textureHeight: 1024,
+    color: 0x62728f,
+  });
+  reflector.rotation.x = -Math.PI / 2;
+  reflector.position.y = 0.001;
+  group.add(reflector);
+
+  const overlayMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uAccent: { value: new THREE.Color(accentHex) },
+      uSize: { value: new THREE.Vector2(width, depth) },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uAccent;
+      uniform vec2 uSize;
+      varying vec2 vUv;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float noise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+      }
+
+      float rainRipple(vec2 wp, float t, float scale) {
+        vec2 gv = fract(wp * scale) - 0.5;
+        vec2 id = floor(wp * scale);
+        float h = hash21(id);
+        float life = fract(t * (0.65 + h * 0.45) + h * 7.13);
+        vec2 offset = vec2(hash21(id + 3.1), hash21(id + 9.7)) - 0.5;
+        float d = length(gv - offset * 0.42);
+        float radius = life * 0.42;
+        float ring = smoothstep(0.045, 0.0, abs(d - radius)) * (1.0 - life) * smoothstep(0.0, 0.08, life);
+        return ring;
+      }
+
+      void main() {
+        vec2 wp = (vUv - 0.5) * uSize;
+
+        // Subtle asphalt grain + damp puddle variation
+        float grain = noise(wp * 14.0) * 0.6 + noise(wp * 36.0) * 0.4;
+        float puddleN = noise(wp * 0.48) * 0.65 + noise(wp * 1.15 + 4.2) * 0.35;
+        float dampMask = smoothstep(0.32, 0.72, puddleN);
+
+        // Keep the center road corridor slightly damper so the video reflects cleanly
+        float centerLane = 1.0 - smoothstep(1.8, 5.4, abs(wp.x));
+        float wetness = clamp(dampMask * 0.65 + centerLane * 0.38, 0.0, 1.0);
+
+        // Animated raindrop ripple rings concentrated in damper spots
+        float rippleA = rainRipple(wp, uTime, 0.95);
+        float rippleB = rainRipple(wp + vec2(3.7, 1.9), uTime * 0.9, 1.35);
+        float ripple = (rippleA * 0.6 + rippleB * 0.4) * (0.35 + wetness * 0.65);
+
+        vec3 asphaltCol = mix(vec3(0.042, 0.048, 0.068), vec3(0.018, 0.023, 0.036), wetness);
+        asphaltCol += (grain - 0.5) * 0.016;
+        asphaltCol += mix(vec3(0.32, 0.42, 0.58), uAccent, 0.35) * ripple * 0.32;
+
+        // Lower alpha = more planar video reflection visible through the damp road
+        float alpha = mix(0.84, 0.56, wetness);
+        alpha = clamp(alpha - ripple * 0.14, 0.38, 0.9);
+
+        gl_FragColor = vec4(asphaltCol, alpha);
+      }
+    `,
+  });
+
+  const overlay = new THREE.Mesh(new THREE.PlaneGeometry(width, depth), overlayMat);
+  overlay.rotation.x = -Math.PI / 2;
+  overlay.position.y = 0.003;
+  group.add(overlay);
+
+  return { group, overlayMat };
+}
+
+/**
+ * Samples the dominant ambient color of an HTMLVideoElement at a low cadence
+ * using a tiny offscreen canvas, weighting saturated pixels slightly higher so
+ * dark music videos still yield a tasteful, colorful Ambilight tint.
+ */
+export function createVideoColorSampler(): {
+  sample: (video: HTMLVideoElement, out: THREE.Color, nowMs: number, intervalMs?: number) => THREE.Color;
+} {
+  const w = 16;
+  const h = 9;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+  const raw = new THREE.Color('#0b1730');
+  const smoothed = new THREE.Color('#0b1730');
+  let lastMs = -Infinity;
+
+  return {
+    sample(video, out, nowMs, intervalMs = 90) {
+      if (ctx && video.readyState >= 2 && nowMs - lastMs >= intervalMs) {
+        lastMs = nowMs;
+        try {
+          ctx.drawImage(video, 0, 0, w, h);
+          const data = ctx.getImageData(0, 0, w, h).data;
+          let sumR = 0;
+          let sumG = 0;
+          let sumB = 0;
+          let sumW = 0;
+          for (let i = 0; i < data.length; i += 4) {
+            const r = data[i] / 255;
+            const g = data[i + 1] / 255;
+            const b = data[i + 2] / 255;
+            const maxC = Math.max(r, g, b);
+            const minC = Math.min(r, g, b);
+            const sat = maxC - minC;
+            const lum = r * 0.2126 + g * 0.7152 + b * 0.0722;
+            // Favor mid-bright saturated tones so the sky doesn't turn muddy gray
+            const weight = 0.25 + sat * 2.4 + lum * 0.45;
+            sumR += r * weight;
+            sumG += g * weight;
+            sumB += b * weight;
+            sumW += weight;
+          }
+          if (sumW > 0) {
+            raw.setRGB(sumR / sumW, sumG / sumW, sumB / sumW);
+          }
+        } catch {
+          // Keep previous color if frame cannot be read
+        }
+      }
+      smoothed.lerp(raw, 0.06);
+      out.copy(smoothed);
+      return out;
+    },
+  };
+}
+
+/**
+ * Large misty sky glow placed behind the street corridor so the background
+ * subtly adopts the live color palette of the playing music video.
+ */
+export function createVideoAmbilightBackdrop(
+  baseHex: string,
+  width = 86,
+  height = 46
+): { mesh: THREE.Mesh; material: THREE.ShaderMaterial } {
+  const material = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: {
+      uBaseColor: { value: new THREE.Color(baseHex) },
+      uVideoColor: { value: new THREE.Color('#00a6c7') },
+      uStrength: { value: 0.46 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uBaseColor;
+      uniform vec3 uVideoColor;
+      uniform float uStrength;
+      varying vec2 vUv;
+
+      void main() {
+        // Broad radial atmosphere centered behind the end of the street
+        vec2 p = (vUv - vec2(0.5, 0.36)) * vec2(1.45, 1.35);
+        float glow = exp(-dot(p, p) * 2.2);
+
+        // Soft vertical horizon wash fading smoothly into deep night sky
+        float horizon = exp(-abs(vUv.y - 0.24) * 3.1) * 0.55;
+        float topFade = 1.0 - smoothstep(0.65, 1.0, vUv.y);
+        float sideFade = smoothstep(0.0, 0.16, vUv.x) * (1.0 - smoothstep(0.84, 1.0, vUv.x));
+
+        float mask = clamp((glow * 0.85 + horizon) * sideFade, 0.0, 1.0);
+        vec3 tinted = mix(uBaseColor, uVideoColor * 0.85, clamp(mask * uStrength, 0.0, 0.72));
+        float alpha = clamp(mask * 0.78 * (0.35 + 0.65 * topFade), 0.0, 0.82);
+
+        gl_FragColor = vec4(tinted, alpha);
+      }
+    `,
+  });
+
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), material);
+  mesh.name = 'Video_Ambilight_Backdrop';
+  mesh.renderOrder = -1;
+  return { mesh, material };
+}
+
